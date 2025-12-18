@@ -2,6 +2,19 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Prevent unwanted scrollbars and ensure app fills viewport */
+html,
+body,
+#__next,
+main {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
 :root {
   --foreground-rgb: 26, 26, 26;
   --background-start-rgb: 255, 255, 255;
@@ -25,30 +38,53 @@ body {
   z-index: 0;
 }
 
-.leaflet-popup-content-wrapper {
-  border-radius: 12px;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.15);
-}
-
-.leaflet-popup-content {
-  margin: 0;
-  min-width: 250px;
-}
-
-/* Custom marker styles */
-.custom-marker-with-logo:hover > div,
-.custom-marker:hover > div {
-  transform: scale(1.1);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.2);
-}
-
-.custom-marker-with-logo > div,
-.custom-marker > div {
+/*
+  Custom Company Marker Styles
+*/
+.custom-company-marker {
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: transform 0.2s ease, z-index 0.2s ease;
 }
 
-.leaflet-marker-icon {
-  background: transparent;
-  border: none;
+.marker-logo-wrapper {
+  background-color: white;
+  width: 48px; /* Slightly larger for better visibility */
+  height: 48px; /* Slightly larger for better visibility */
+  border-radius: 8px;
+  border: 2px solid white;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15), 0 1px 3px rgba(0, 0, 0, 0.1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+  padding: 4px;
+  box-sizing: border-box;
+}
+
+.leaflet-marker-icon:hover .marker-logo-wrapper {
+  transform: scale(1.1) translateY(-2px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2), 0 2px 6px rgba(0, 0, 0, 0.15);
+}
+
+.marker-logo {
+  width: 100%;
+  height: 100%;
+  object-fit: contain; /* This is key to prevent distortion */
+}
+
+/*
+  Custom Tooltip Styles
+  This targets the Leaflet tooltip container when it has our custom class.
+*/
+.leaflet-tooltip.company-tooltip {
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1a1a1a;
+  background-color: rgba(255, 255, 255, 0.9);
+  padding: 4px 10px;
+  border-radius: 6px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+  border: none; /* Remove default Leaflet tooltip border */
 }

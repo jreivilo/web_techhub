@@ -1,127 +1,146 @@
 'use client';
 
-import { MapContainer, TileLayer, Marker } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Tooltip } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { companies } from '@/data/companies';
 import { Company } from '@/types/company';
-import { useState, useEffect } from 'react';
+import { useMemo } from 'react';
 
-// Fix for default marker icons
+// Helper: distance between two coordinates in meters (Haversine)
+const metersBetween = (lat1: number, lon1: number, lat2: number, lon2: number) => {
+  const toRad = (v: number) => (v * Math.PI) / 180;
+  const R = 6371000; // Earth radius in meters
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
+};
+
+/**
+ * If multiple company markers are too close, this function spreads them around
+ * the original central position to avoid visual overlap.
+ */
+const computeAdjustedPositions = (
+  companiesList: Company[],
+  thresholdMeters = 30,
+  baseRadiusMeters = 35 // Slightly increased radius for new marker size
+): Record<string, [number, number]> => {
+  const adjustedPositions: Record<string, [number, number]> = {};
+  const processedCompanyIds = new Set<string>();
+
+  for (let i = 0; i < companiesList.length; i++) {
+    const currentCompany = companiesList[i];
+    if (processedCompanyIds.has(currentCompany.id)) {
+      continue;
+    }
+
+    const closeGroup = [currentCompany];
+    processedCompanyIds.add(currentCompany.id);
+
+    for (let j = i + 1; j < companiesList.length; j++) {
+      const otherCompany = companiesList[j];
+      if (processedCompanyIds.has(otherCompany.id)) {
+        continue;
+      }
+      const distance = metersBetween(
+        currentCompany.location.lat,
+        currentCompany.location.lng,
+        otherCompany.location.lat,
+        otherCompany.location.lng
+      );
+      if (distance <= thresholdMeters) {
+        closeGroup.push(otherCompany);
+        processedCompanyIds.add(otherCompany.id);
+      }
+    }
+
+    if (closeGroup.length === 1) {
+      adjustedPositions[currentCompany.id] = [
+        currentCompany.location.lat,
+        currentCompany.location.lng,
+      ];
+    } else {
+      const centerLat = currentCompany.location.lat;
+      const centerLng = currentCompany.location.lng;
+      const groupSize = closeGroup.length;
+      const radius = baseRadiusMeters * (1 + Math.log10(groupSize));
+
+      closeGroup.forEach((company, index) => {
+        const angle = (2 * Math.PI * index) / groupSize + (Math.random() - 0.5) * 0.1;
+        const deltaLat = (radius * Math.cos(angle)) / 111320;
+        const deltaLng =
+          (radius * Math.sin(angle)) / (111320 * Math.cos((centerLat * Math.PI) / 180));
+        
+        adjustedPositions[company.id] = [centerLat + deltaLat, centerLng + deltaLng];
+      });
+    }
+  }
+
+  return adjustedPositions;
+};
+
+// This fix is necessary to make Leaflet's default icon work with Next.js
 delete (L.Icon.Default.prototype as any)._getIconUrl;
 
 const createCustomIcon = (company: Company) => {
   return L.divIcon({
-    className: 'custom-company-marker',
+    className: 'custom-company-marker', // This class is mainly for the hover effect now
     html: `
-      <div style="display: flex; flex-direction: column; align-items: center; gap: 4px;">
-        <div style="
-          background-color: white;
-          width: 40px;
-          height: 40px;
-          border-radius: 6px;
-          border: 3px solid white;
-          box-shadow: 0 2px 8px rgba(0,0,0,0.2);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          overflow: hidden;
-        ">
-          <img 
-            src="${company.logo}" 
-            alt="${company.name}" 
-            style="
-              width: 32px;
-              height: 32px;
-              object-fit: contain;
-            "
-            onerror="this.style.display='none'"
-          />
-        </div>
-        <div style="
-          white-space: nowrap;
-          font-size: 12px;
-          font-weight: 500;
-          color: #000;
-          text-shadow: 1px 1px 2px rgba(255,255,255,0.8), -1px -1px 2px rgba(255,255,255,0.8);
-        ">
-          ${company.name}
-        </div>
+      <div class="marker-logo-wrapper">
+        <img 
+          src="${company.logo}" 
+          alt="${company.name}" 
+          class="marker-logo"
+          onerror="this.style.display='none'"
+        />
       </div>
     `,
-    iconSize: [100, 70],
-    iconAnchor: [50, 20],
+    iconSize: [48, 48], // Match the new size in CSS
+    iconAnchor: [24, 24], // Center of the new size
   });
 };
 
 export default function SwissMap() {
-  // Helper to offset markers that are too close
-  function getOffsetPositions(companies: Company[]) {
-    const MIN_DIST = 0.0005; // ~50m, adjust as needed
-    const offsetAmount = 0.0005; // ~50m
-    const placed: { lat: number; lng: number }[] = [];
-    return companies.map((company, idx) => {
-      let { lat, lng } = company.location;
-      let n = 0;
-      // Check for previous markers that are too close
-      for (let i = 0; i < placed.length; i++) {
-        const prev = placed[i];
-        const dLat = lat - prev.lat;
-        const dLng = lng - prev.lng;
-        const dist = Math.sqrt(dLat * dLat + dLng * dLng);
-        if (dist < MIN_DIST) {
-          n++;
-        }
-      }
-      // Offset if overlapping
-      if (n > 0) {
-        // Spread in a circle
-        const angle = (2 * Math.PI * n) / 6; // up to 6 in a circle
-        lat += Math.sin(angle) * offsetAmount;
-        lng += Math.cos(angle) * offsetAmount;
-      }
-      placed.push({ lat, lng });
-      return { ...company, location: { lat, lng } };
-    });
-  }
-
-  const [isMounted, setIsMounted] = useState(false);
-
-  useEffect(() => {
-    setIsMounted(true);
-  }, []);
-
-  if (!isMounted) {
-    return (
-      <div className="flex items-center justify-center h-screen bg-gray-100">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-16 w-16 border-b-4 border-blue-600 mx-auto mb-4"></div>
-          <p className="text-xl text-gray-700">Loading Map...</p>
-        </div>
-      </div>
-    );
-  }
+  const adjustedPositions = useMemo(
+    () => computeAdjustedPositions(companies),
+    []
+  );
 
   return (
-    <div className="relative h-full w-full">
-      <MapContainer
-        center={[46.5197, 6.6323]} // Centered on Lausanne
-        zoom={13} // Zoomed in on Lausanne
-        className="h-full w-full"
-        zoomControl={true}
-      >
-        <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-          url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
-        />
-        {getOffsetPositions(companies).map((company) => (
+    <MapContainer
+      center={[46.5197, 6.6323]}
+      zoom={13}
+      className="h-full w-full"
+      zoomControl={true}
+    >
+      <TileLayer
+        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+        url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
+      />
+      {companies.map((company) => {
+        const pos = adjustedPositions[company.id] ?? [company.location.lat, company.location.lng];
+        return (
           <Marker
-            key={company.id + '-' + company.location.lat + '-' + company.location.lng}
-            position={[company.location.lat, company.location.lng]}
+            key={company.id}
+            position={pos}
             icon={createCustomIcon(company)}
-          />
-        ))}
-      </MapContainer>
-    </div>
+          >
+            <Tooltip
+              direction="bottom"
+              offset={[0, 24]} // Position tooltip below the icon
+              opacity={1}
+              permanent={false} // Show on hover
+              className="company-tooltip" // Apply custom styles
+            >
+              {company.name}
+            </Tooltip>
+          </Marker>
+        );
+      })}
+    </MapContainer>
   );
 }
